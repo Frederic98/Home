@@ -1,0 +1,224 @@
+esphome:
+  name: sprinkler
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  password: ""
+
+ota:
+  - platform: esphome
+    password: !secret api-password
+
+wifi:
+  ssid: !secret wifi-ssid
+  password: !secret wifi-password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Sprinkler Fallback Hotspot"
+    password: !secret api-password
+
+captive_portal:
+
+uart:
+  id: uart_modbus
+  tx_pin: GPIO19
+  rx_pin: GPIO18
+  baud_rate: 9600
+  debug:
+    direction: BOTH
+
+modbus:
+  uart_id: uart_modbus
+  flow_control_pin:
+    number: GPIO32
+    inverted: false
+
+modbus_controller:
+  - address: 0x01
+    update_interval: 5s
+
+one_wire:
+  - platform: gpio
+    pin: GPIO17
+
+sensor:
+  - platform: dallas_temp
+    name: Water tank temperature
+    update_interval: 5s
+  - platform: modbus_controller
+    name: "Water tank level address"
+    address: 0
+    register_type: holding
+    disabled_by_default: true
+  - platform: modbus_controller
+    name: "Water tank level baudrate"
+    address: 1
+    register_type: holding
+    disabled_by_default: true
+  - platform: modbus_controller
+    id: water_tank_level_decimals
+    name: "Water tank level decimals"
+    address: 3
+    register_type: holding
+    disabled_by_default: true
+  - platform: modbus_controller
+    name: "Water tank level value"
+    id: water_tank_level_value
+    address: 4
+    register_type: holding
+    value_type: S_WORD
+    device_class: "distance"
+    state_class: "measurement"
+    unit_of_measurement: "cm"
+    accuracy_decimals: 1
+    icon: "mdi:gauge"
+    lambda: |-
+      return x / pow(10, int(id(water_tank_level_decimals).state));
+    on_value:
+      then:
+        - component.update: water_tank_level_percent
+  - platform: modbus_controller
+    name: "Water tank level zeropoint"
+    address: 5
+    register_type: holding
+    value_type: S_WORD
+    disabled_by_default: true
+  - platform: template
+    name: "Water tank level percent"
+    id: water_tank_level_percent
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    icon: "mdi:gauge"
+    update_interval: never
+    lambda: |-
+      if (id(water_tank_level_max).state == 0) {
+        return 0;
+      }
+      return (id(water_tank_level_value).state / id(water_tank_level_max).state) * 100.0;
+    filters:
+      - clamp:
+          min_value: 0
+          max_value: 100
+  - platform: wifi_signal
+    name: "WiFi Signal Sensor"
+    update_interval: 60s
+
+number:
+  - platform: template
+    name: "Water tank level max"
+    id: water_tank_level_max
+    min_value: 0
+    max_value: 9999
+    step: 0.1
+    restore_value: true
+    initial_value: 30
+    unit_of_measurement: "cm"
+    optimistic: true
+    icon: mdi:gauge-full
+    entity_category: config
+    on_value:
+      then:
+        - component.update: water_tank_level_percent
+
+text_sensor:
+  - platform: modbus_controller
+    name: "Water tank level unit"
+    icon: mdi:text-short
+    address: 2
+    register_type: holding
+    disabled_by_default: true
+    raw_encode: HEXBYTES
+    lambda: |-
+      uint16_t value = modbus_controller::word_from_hex_str(x, 0);
+      switch (value) {
+        case 0: return std::string("MPa");
+        case 1: return std::string("KPa");
+        case 2: return std::string("Pa");
+        case 3: return std::string("bar");
+        case 4: return std::string("mbar");
+        case 5: return std::string("Kgcm2");
+        case 6: return std::string("PSI");
+        case 7: return std::string("mH2O");
+        case 8: return std::string("mmH2O");
+        case 9: return std::string("inH2O");
+        case 10: return std::string("H2O");
+        case 11: return std::string("mHg");
+        case 12: return std::string("mmHg");
+        case 13: return std::string("inHg");
+        case 14: return std::string("atm");
+        case 15: return std::string("Torr");
+        case 16: return std::string("m");
+        case 17: return std::string("cm");
+        case 18: return std::string("mm");
+        case 19: return std::string("Kg");
+        case 20: return std::string("℃");
+        case 21: return std::string("PH");
+        case 22: return std::string("℉");
+        case 23: return std::string("");
+        default: return std::string("Unknown");
+      }
+      return x;
+
+switch:
+  - platform: gpio
+    pin: GPIO23
+    name: "Relay 1"
+    id: relay_1
+    inverted: true
+  - platform: gpio
+    pin: GPIO5
+    name: "Relay 2"
+    id: relay_2
+    inverted: true
+  - platform: gpio
+    pin: GPIO4
+    name: "Relay 3"
+    id: relay_3
+    inverted: true
+  - platform: gpio
+    pin: GPIO13
+    name: "Relay 4"
+    id: relay_4
+    inverted: true
+
+binary_sensor:
+  - platform: gpio
+    name: "Input 1"
+    pin:
+      number: GPIO25
+      mode: INPUT_PULLUP
+      inverted: true
+  - platform: gpio
+    name: "Input 2"
+    pin:
+      number: GPIO26
+      mode: INPUT_PULLUP
+      inverted: true
+  - platform: gpio
+    name: "Input 3"
+    pin:
+      number: GPIO27
+      mode: INPUT_PULLUP
+      inverted: true
+  - platform: gpio
+    name: "Input 4"
+    pin:
+      number: GPIO33
+      mode: INPUT_PULLUP
+      inverted: true
+
+sprinkler:
+  - id: sprinkler_ctrl
+    valves:
+      - valve_switch: "Balcony"
+        run_duration_number: "Balcony Duration"
+        valve_switch_id: relay_1
